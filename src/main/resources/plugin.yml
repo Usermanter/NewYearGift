@@ -1,0 +1,25 @@
+name: NewYearGift
+version: 1.0.0
+main: io.github.tabbit.newyeargift.NewYearGiftPlugin
+api-version: '1.21'
+author: Tabbit
+description: 跨年礼包插件 —— 输入 /跨年礼包 领取重锤、鞘翅、钻石与金币
+
+commands:
+  newyeargift:
+    description: 领取跨年礼包（重锤x1、鞘翅x1、钻石x50、金币x999）
+    usage: /跨年礼包
+    permission: newyeargift.use
+    permission-message: §c你没有权限领取跨年礼包。
+    aliases:
+      - '跨年礼包'
+      - '新年礼包'
+      - 'xygift'
+
+permissions:
+  newyeargift.use:
+    description: 允许使用 /跨年礼包 领取礼包
+    default: true
+  newyeargift.admin:
+    description: 允许重置他人领取记录与重载配置
+    default: op
