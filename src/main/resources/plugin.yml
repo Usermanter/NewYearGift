@@ -1,13 +1,13 @@
 name: NewYearGift
-version: 1.0.0
+version: 1.1.0
 main: io.github.tabbit.newyeargift.NewYearGiftPlugin
 api-version: '1.21'
 author: Tabbit
-description: 跨年礼包插件 —— 输入 /跨年礼包 领取重锤、鞘翅、钻石与金币
+description: 跨年礼包（7 天签到）—— 输入 /跨年礼包 每天领取一次奖励，价值逐天递增
 
 commands:
   newyeargift:
-    description: 领取跨年礼包（重锤x1、鞘翅x1、钻石x50、金币x999）
+    description: 跨年礼包 7 天签到（每天可领一次）
     usage: /跨年礼包
     permission: newyeargift.use
     permission-message: §c你没有权限领取跨年礼包。
@@ -18,8 +18,8 @@ commands:
 
 permissions:
   newyeargift.use:
-    description: 允许使用 /跨年礼包 领取礼包
+    description: 允许使用 /跨年礼包 签到领奖
     default: true
   newyeargift.admin:
-    description: 允许重置他人领取记录与重载配置
+    description: 允许重置他人签到进度与重载配置
     default: op

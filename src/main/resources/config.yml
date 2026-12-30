@@ -1,37 +1,70 @@
 # ==========================================
-#  NewYearGift 跨年礼包 配置文件
+#  NewYearGift 跨年礼包（7 天签到）配置文件
 # ==========================================
 
-# 每个玩家是否只能领取一次。true = 只能领一次（默认）；false = 可重复领取（建议同时设置 cooldown-seconds）
-one-time: true
+checkin:
+  days: 7                       # 签到总天数
+  timezone: Asia/Shanghai       # 用哪个时区判断“今天”
+  reset-hour: 4                 # 每天几点算新的一天（0-23），4 = 凌晨 4 点刷新
+  reset-on-miss: false          # 断签（隔天没领）是否把进度清零。false = 进度保留，只是当天没领
 
-# 重复领取的冷却时间（秒），仅在 one-time: false 时生效。0 = 无冷却
-cooldown-seconds: 0
+# 每天签到奖励：价值逐天递增，重锤、鞘翅这类稀有物品放在最后几天
+# items 下写 物品ID: 数量，金币写 coins（Vault 经济，0 或省略 = 不发金币）
+rewards:
+  1:
+    coins: 100
+    items:
+      DIAMOND: 5
+  2:
+    coins: 200
+    items:
+      DIAMOND: 10
+  3:
+    coins: 300
+    items:
+      DIAMOND: 16
+  4:
+    coins: 400
+    items:
+      DIAMOND: 24
+  5:
+    coins: 600
+    items:
+      DIAMOND: 32
+  6:
+    coins: 800
+    items:
+      DIAMOND: 40
+      ELYTRA: 1
+  7:
+    coins: 999
+    items:
+      DIAMOND: 50
+      ELYTRA: 1
+      MACE: 1
 
-# 礼包内容
-gift:
-  mace-amount: 1        # 重锤 (Mace) 数量
-  elytra-amount: 1      # 鞘翅数量
-  diamond-amount: 50    # 钻石数量
-  coins: 999            # 金币数量（通过 Vault 经济插件发放），0 = 不发放金币
-
-# 领取成功的音效（只放给领取者本人听，不做全服播报）
+# 签到音效（只放给领取者本人听，不做全服播报）
+# 音效名写原版音效 ID：entity.ender_dragon.death 末影龙被击败，entity.experience_orb.pickup 经验球吸取
 sounds:
-  enabled: true                 # 总开关
-  ender-dragon-death: true      # 末影龙被击败的音效
-  experience-pickup: true       # 经验球吸取的音效
-  volume: 1.0                   # 音量（0.0 - 1.0，可超过 1.0 放大）
-  pitch: 1.0                    # 音调（0.5 - 2.0）
+  enabled: true
+  daily: 'entity.experience_orb.pickup'     # 平时每天签到的音效
+  final: 'entity.ender_dragon.death'        # 第 7 天（最后一天）的音效
+  bonus: 'entity.experience_orb.pickup'     # 最后一天额外再播一次的音效，留空则不放
+  volume: 1.0
+  pitch: 1.0
 
 messages:
   prefix: '&6&l[跨年礼包] &r'
-  # 领取成功发给玩家本人（只发给本人，不广播）
-  # 占位符：%player% %mace% %elytra% %diamond% %coins%
-  claimed: '&a新年快乐！！！&7 恭喜 &e%player%&7 领取了跨年礼包：&b重锤 x%mace% &7+ &b鞘翅 x%elytra% &7+ &b钻石 x%diamond% &7+ &e金币 x%coins%'
-  # 已经领取过（one-time: true）
-  already: '&c你已经领取过跨年礼包啦，祝你新年快乐！'
-  # 冷却中（%seconds% 剩余秒数）
-  cooldown: '&c别急嘛，请 %seconds% 秒后再来领取～'
+  # 签到成功（%day% 第几天，%total% 总天数，%rewards% 本次奖励）
+  claimed: '&a新年快乐！！！&7 第 &e%day%&7/&e%total%&7 天签到成功，获得：%rewards%'
+  # 全部签完时的额外一句
+  finished: '&6&l7 天签到全部完成啦，祝你新年快乐！！！'
+  # 今天已经签到过（%day% 当前进度）
+  already: '&e今天已经签到过啦，明天再来吧～ &7(当前进度 %day%/%total%)'
+  # 查询进度
+  status: '&7当前签到进度：&e%day%&7/&e%total%&7，下次可领：%next%'
+  status-none: '&7还没有开始签到，下次可领：%next%'
+  status-finished: '&a你已经签满 %total% 天啦，祝你新年快乐！！！'
   # 没有 Vault 经济插件时
   economy-missing: '&e未检测到 Vault 经济插件，本次只发放了物品，金币未能到账。'
   # Vault 存款失败（%error% 为错误信息）
@@ -39,6 +72,6 @@ messages:
   no-permission: '&c你没有权限执行这个操作。'
   player-only: '&c这条命令只能由玩家执行。'
   reloaded: '&a配置已重新加载。'
-  reset: '&a已重置 &e%player% &a的领取记录。'
+  reset: '&a已重置 &e%player% &a的签到进度。'
   player-not-found: '&c找不到在线玩家：%player%'
-  usage: '&e用法：/跨年礼包  |  /跨年礼包 reset <玩家>  |  /跨年礼包 reload'
+  usage: '&e用法：/跨年礼包  |  /跨年礼包 status  |  /跨年礼包 reset <玩家>  |  /跨年礼包 reload'
