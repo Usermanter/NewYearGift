@@ -1,5 +1,8 @@
 package io.github.tabbit.newyeargift;
 
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.TextDecoration;
+import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import net.milkbowl.vault.economy.Economy;
 import net.milkbowl.vault.economy.EconomyResponse;
 import org.bukkit.Bukkit;
@@ -19,7 +22,12 @@ import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
+import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.event.player.PlayerCommandPreprocessEvent;
+import org.bukkit.inventory.Inventory;
+import org.bukkit.inventory.InventoryHolder;
+import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.RegisteredServiceProvider;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -37,11 +45,12 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * NewYearGift —— 跨年礼包（7 天签到）插件，Paper 1.21.11。
+ * NewYearGift —— 跨年礼包（7 天签到 + 箱子菜单）插件，Paper 1.21.11。
  *
- * 玩家每天输入一次 /跨年礼包 领当天的奖励，共 7 天，奖励价值逐天递增：
- * 前几天是钻石 + 金币，第 6 天加鞘翅，第 7 天（最后一天）是重锤 + 鞘翅 + 钻石 + 金币。
- * 每天只能领一次（按 config.yml 里的时区和刷新时间判断“今天”），领满 7 天就结束。
+ * 输入 /跨年礼包 会打开一个箱子界面：7 天奖励各占一格，显示每天能领什么、当前状态。
+ * 点当天那一格（显示“▶ 点击领取”）就领今天的奖励，领完自动解锁下一天。
+ * 奖励价值逐天递增：前几天是钻石 + 金币，第 6 天加鞘翅，第 7 天是重锤 + 鞘翅 + 钻石 + 金币。
+ * 每天只能领一次（按 config.yml 的时区和刷新时间判断“今天”），领满 7 天就结束。
  * 奖励与音效只发给领取者本人，不做任何全服播报。
  */
 public final class NewYearGiftPlugin extends JavaPlugin implements CommandExecutor, TabCompleter, Listener {
@@ -71,8 +80,24 @@ public final class NewYearGiftPlugin extends JavaPlugin implements CommandExecut
             Map.entry("EXPERIENCE_BOTTLE", "附魔之瓶"),
             Map.entry("ENCHANTED_GOLDEN_APPLE", "附魔金苹果"),
             Map.entry("TOTEM_OF_UNDYING", "不死图腾"),
-            Map.entry("NETHER_STAR", "下界之星")
+            Map.entry("NETHER_STAR", "下界之星"),
+            Map.entry("PAPER", "纸"),
+            Map.entry("CHEST", "箱子")
     );
+
+    /** 箱子菜单的格子数（27 格 = 3 行）与第 1 天所在的格子。 */
+    private static final int MENU_SIZE = 27;
+    private static final int FIRST_DAY_SLOT = 10;
+
+    /** 未在配置里指定 icon 时，按这个优先级挑当天奖励里最“贵重”的一件做图标。 */
+    private static final List<Material> ICON_PRIORITY = List.of(
+            Material.MACE, Material.ELYTRA, Material.NETHER_STAR,
+            Material.ENCHANTED_GOLDEN_APPLE, Material.TOTEM_OF_UNDYING,
+            Material.NETHERITE_INGOT, Material.DIAMOND, Material.EMERALD,
+            Material.GOLD_INGOT, Material.IRON_INGOT, Material.EXPERIENCE_BOTTLE
+    );
+
+    private static final LegacyComponentSerializer LEGACY = LegacyComponentSerializer.legacyAmpersand();
 
     private Economy economy;
     private File dataFile;
@@ -80,12 +105,23 @@ public final class NewYearGiftPlugin extends JavaPlugin implements CommandExecut
 
     /** 每名玩家的签到进度。 */
     private static final class Progress {
-        int day;            // 已经签到到第几天（0 = 还没签过）
+        int day;              // 已经签到到第几天（0 = 还没签过）
         String lastDate = ""; // 最近一次签到的“签到日”键（yyyy-MM-dd，已扣除刷新时间）
     }
 
     /** 一天的签到奖励（已解析成 ItemStack 和描述文本）。 */
     private record Reward(List<ItemStack> items, double coins, String description) {
+    }
+
+    /** 箱子菜单的持有者，用来认出“这是我们自己的界面”。 */
+    private static final class GiftMenu implements InventoryHolder {
+        private Inventory inventory;
+        private final Map<Integer, Integer> slotToDay = new HashMap<>();
+
+        @Override
+        public Inventory getInventory() {
+            return inventory;
+        }
     }
 
     @Override
@@ -121,8 +157,11 @@ public final class NewYearGiftPlugin extends JavaPlugin implements CommandExecut
         } catch (RuntimeException exception) {
             zone = ZoneId.systemDefault();
         }
-        int resetHour = Math.max(0, Math.min(23, getConfig().getInt("checkin.reset-hour", 0)));
-        return LocalDateTime.now(zone).minusHours(resetHour).toLocalDate().toString();
+        return LocalDateTime.now(zone).minusHours(resetHour()).toLocalDate().toString();
+    }
+
+    private int resetHour() {
+        return Math.max(0, Math.min(23, getConfig().getInt("checkin.reset-hour", 0)));
     }
 
     private int totalDays() {
@@ -158,19 +197,21 @@ public final class NewYearGiftPlugin extends JavaPlugin implements CommandExecut
     @Override
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
         List<String> out = new ArrayList<>();
-        if (args.length == 1 && args[0].isEmpty()) {
-            out.add("status");
-        }
-        if (!sender.hasPermission(PERM_ADMIN)) {
-            return out;
-        }
         if (args.length == 1) {
-            for (String sub : List.of("status", "reload", "reset")) {
+            List<String> subs = new ArrayList<>();
+            subs.add("menu");
+            subs.add("claim");
+            subs.add("status");
+            if (sender.hasPermission(PERM_ADMIN)) {
+                subs.add("reload");
+                subs.add("reset");
+            }
+            for (String sub : subs) {
                 if (sub.startsWith(args[0].toLowerCase(Locale.ROOT))) {
                     out.add(sub);
                 }
             }
-        } else if (args.length == 2 && args[0].equalsIgnoreCase("reset")) {
+        } else if (args.length == 2 && args[0].equalsIgnoreCase("reset") && sender.hasPermission(PERM_ADMIN)) {
             for (Player online : Bukkit.getOnlinePlayers()) {
                 if (online.getName().toLowerCase(Locale.ROOT).startsWith(args[1].toLowerCase(Locale.ROOT))) {
                     out.add(online.getName());
@@ -210,6 +251,22 @@ public final class NewYearGiftPlugin extends JavaPlugin implements CommandExecut
     private void handle(CommandSender sender, String[] args) {
         if (args.length > 0) {
             String sub = args[0].toLowerCase(Locale.ROOT);
+            if (sub.equals("menu")) {
+                if (sender instanceof Player player) {
+                    openMenu(player);
+                } else {
+                    message(sender, "player-only");
+                }
+                return;
+            }
+            if (sub.equals("claim")) {
+                if (sender instanceof Player player) {
+                    claim(player);
+                } else {
+                    message(sender, "player-only");
+                }
+                return;
+            }
             if (sub.equals("status")) {
                 if (sender instanceof Player player) {
                     showStatus(player);
@@ -247,7 +304,7 @@ public final class NewYearGiftPlugin extends JavaPlugin implements CommandExecut
                 message(sender, "reset", "%player%", target.getName());
                 return;
             }
-            // 未知子命令：提示用法，避免误以为在领礼包
+            // 未知子命令：提示用法
             message(sender, "usage");
             return;
         }
@@ -260,28 +317,169 @@ public final class NewYearGiftPlugin extends JavaPlugin implements CommandExecut
             message(player, "no-permission");
             return;
         }
-        claim(player);
+        // 不带参数：打开箱子菜单
+        openMenu(player);
+    }
+
+    // ------------------------------------------------------------------
+    // 箱子菜单
+    // ------------------------------------------------------------------
+
+    private void openMenu(Player player) {
+        int total = totalDays();
+        Progress state = progress.get(player.getUniqueId());
+        int done = state == null ? 0 : state.day;
+        boolean claimedToday = state != null && todayKey().equals(state.lastDate);
+
+        GiftMenu holder = new GiftMenu();
+        Inventory inventory = Bukkit.createInventory(holder, MENU_SIZE,
+                LEGACY.deserialize(getConfig().getString("menu.title", "&6&l跨年礼包 · 7 天签到")));
+        holder.inventory = inventory;
+
+        ItemStack filler = buildIcon(Material.BLACK_STAINED_GLASS_PANE, " ", List.of());
+        for (int slot = 0; slot < MENU_SIZE; slot++) {
+            inventory.setItem(slot, filler);
+        }
+
+        int shown = Math.max(0, Math.min(total, MENU_SIZE - FIRST_DAY_SLOT - 1));
+        for (int day = 1; day <= shown; day++) {
+            int slot = FIRST_DAY_SLOT + day - 1;
+            Reward reward = readReward(day);
+            boolean doneDay = day <= done;
+            boolean claimable = !doneDay && day == done + 1 && !claimedToday;
+            inventory.setItem(slot, dayIcon(day, reward, doneDay, claimable, claimedToday));
+            holder.slotToDay.put(slot, day);
+        }
+
+        // 顶部中间：进度条
+        List<String> info = new ArrayList<>();
+        info.add("&7当前进度：&e" + done + "&7/&e" + total + "&7 天");
+        info.add(done >= total ? "&a✔ 7 天已签满" : "&7下次可领：&e第 " + (done + 1) + " 天");
+        info.add("&7每天 &e" + resetHour() + "&7 点刷新");
+        inventory.setItem(4, buildIcon(Material.PAPER, "&6&l签到进度", info));
+
+        // 底部中间：操作提示
+        List<String> tip = new ArrayList<>();
+        tip.add("&7点当天那一格（&e▶ 点击领取&7）就能领奖");
+        tip.add("&7领完当天才解锁下一天");
+        inventory.setItem(22, buildIcon(Material.CHEST, "&e怎么领？", tip));
+
+        player.openInventory(inventory);
+    }
+
+    private ItemStack dayIcon(int day, Reward reward, boolean doneDay, boolean claimable, boolean claimedToday) {
+        List<String> lore = new ArrayList<>();
+        String color = claimable ? "&b" : "&7";
+        for (ItemStack item : reward.items()) {
+            lore.add(color + displayName(item.getType()) + " &7x" + item.getAmount());
+        }
+        if (reward.coins() > 0) {
+            lore.add((claimable ? "&e" : "&7") + "金币 &7x" + formatNumber(reward.coins()));
+        }
+        lore.add("");
+        if (doneDay) {
+            lore.add("&a✔ 已领取");
+        } else if (claimable) {
+            lore.add("&e&l▶ 点击领取");
+        } else if (claimedToday) {
+            lore.add("&7明天可领");
+        } else {
+            lore.add("&7未解锁");
+        }
+        return buildIcon(iconFor(day, reward), "&6第 " + day + " 天", lore);
+    }
+
+    private Material iconFor(int day, Reward reward) {
+        String configured = getConfig().getString("rewards." + day + ".icon", "");
+        if (!configured.isEmpty()) {
+            Material material = Material.matchMaterial(configured);
+            if (material != null && material.isItem()) {
+                return material;
+            }
+        }
+        for (Material candidate : ICON_PRIORITY) {
+            for (ItemStack item : reward.items()) {
+                if (item.getType() == candidate) {
+                    return candidate;
+                }
+            }
+        }
+        return reward.items().isEmpty() ? Material.CHEST : reward.items().get(0).getType();
+    }
+
+    private static ItemStack buildIcon(Material material, String name, List<String> lore) {
+        ItemStack stack = new ItemStack(material);
+        ItemMeta meta = stack.getItemMeta();
+        meta.displayName(LEGACY.deserialize(name)
+                .decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE));
+        List<Component> lines = new ArrayList<>();
+        for (String line : lore) {
+            lines.add(LEGACY.deserialize(line)
+                    .decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE));
+        }
+        meta.lore(lines);
+        stack.setItemMeta(meta);
+        return stack;
+    }
+
+    /** 点击箱子菜单：只响应我们自己的界面，点当天那格就领奖，其余格子只给提示。 */
+    @EventHandler
+    public void onInventoryClick(InventoryClickEvent event) {
+        if (!(event.getView().getTopInventory().getHolder() instanceof GiftMenu holder)) {
+            return;
+        }
+        event.setCancelled(true);
+        if (!(event.getWhoClicked() instanceof Player player)) {
+            return;
+        }
+        Integer day = holder.slotToDay.get(event.getRawSlot());
+        if (day == null) {
+            return;
+        }
+        int total = totalDays();
+        Progress state = progress.get(player.getUniqueId());
+        int done = state == null ? 0 : state.day;
+        boolean claimedToday = state != null && todayKey().equals(state.lastDate);
+
+        if (day <= done) {
+            message(player, "menu-claimed", "%day%", Integer.toString(day));
+            return;
+        }
+        if (day == done + 1 && !claimedToday && done < total) {
+            claim(player);
+            openMenu(player); // 领完刷新界面
+            return;
+        }
+        message(player, "menu-locked", "%day%", Integer.toString(day));
+    }
+
+    /** 禁止把物品拖进/拖出菜单。 */
+    @EventHandler
+    public void onInventoryDrag(InventoryDragEvent event) {
+        if (event.getView().getTopInventory().getHolder() instanceof GiftMenu) {
+            event.setCancelled(true);
+        }
     }
 
     // ------------------------------------------------------------------
     // 签到逻辑
     // ------------------------------------------------------------------
 
-    private void claim(Player player) {
+    /** 领取今天的奖励。返回 true 表示真的领到了。 */
+    private boolean claim(Player player) {
         int total = totalDays();
         Progress state = progress.computeIfAbsent(player.getUniqueId(), key -> new Progress());
         String today = todayKey();
 
-        // 今天已经签过到（或者进度已满）
         if (state.day >= total) {
             message(player, "finished", "%total%", Integer.toString(total));
-            return;
+            return false;
         }
         if (today.equals(state.lastDate)) {
             message(player, "already",
                     "%day%", Integer.toString(state.day),
                     "%total%", Integer.toString(total));
-            return;
+            return false;
         }
 
         // 断签处理：隔了一天以上没来，按配置决定是否清零重来
@@ -346,6 +544,7 @@ public final class NewYearGiftPlugin extends JavaPlugin implements CommandExecut
         if (nextDay >= total) {
             message(player, "finished", "%total%", Integer.toString(total));
         }
+        return true;
     }
 
     private void showStatus(Player player) {
@@ -490,9 +689,9 @@ public final class NewYearGiftPlugin extends JavaPlugin implements CommandExecut
             int total = totalDays();
             for (String key : legacy.getKeys(false)) {
                 try {
-                    progress.putIfAbsent(UUID.fromString(key), new Progress());
-                    Progress state = progress.get(UUID.fromString(key));
-                    if (state != null && state.day < total) {
+                    UUID uuid = UUID.fromString(key);
+                    Progress state = progress.computeIfAbsent(uuid, k -> new Progress());
+                    if (state.day < total) {
                         state.day = total;
                     }
                 } catch (IllegalArgumentException ignored) {
