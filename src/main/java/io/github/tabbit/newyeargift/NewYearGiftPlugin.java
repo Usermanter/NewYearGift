@@ -30,6 +30,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * NewYearGift —— 跨年礼包插件（Paper 1.21.11）。
@@ -319,14 +321,43 @@ public final class NewYearGiftPlugin extends JavaPlugin implements CommandExecut
         }
     }
 
+    /** 匹配任何没被替换掉的占位符，例如 %player%、%mace%。 */
+    private static final Pattern UNRESOLVED = Pattern.compile("%[A-Za-z_][A-Za-z0-9_]*%");
+
     private String rawMessage(String key, String... placeholders) {
         String prefix = color(getConfig().getString("messages.prefix", ""));
         String body = getConfig().getString("messages." + key, "");
         String text = prefix + body;
         for (int i = 0; i + 1 < placeholders.length; i += 2) {
-            text = text.replace(placeholders[i], placeholders[i + 1]);
+            text = replaceToken(text, placeholders[i], placeholders[i + 1]);
+        }
+        // 兜底：如果配置里还残留没替换掉的占位符（比如 config.yml 与插件版本不配套），
+        // 就直接用内置文案，绝不让玩家看到 %player%、%mace% 这种原始符号。
+        if (UNRESOLVED.matcher(text).find() && "claimed".equals(key)) {
+            text = builtinClaimed(placeholders);
         }
         return color(text);
+    }
+
+    /** 不区分大小写地把 %xxx% 替换为真实数值。 */
+    private static String replaceToken(String text, String token, String value) {
+        return Pattern.compile(Pattern.quote(token), Pattern.CASE_INSENSITIVE)
+                .matcher(text)
+                .replaceAll(Matcher.quoteReplacement(value));
+    }
+
+    /** 内置的领取成功文案，用于配置占位符异常时的兜底。 */
+    private String builtinClaimed(String... placeholders) {
+        Map<String, String> values = new HashMap<>();
+        for (int i = 0; i + 1 < placeholders.length; i += 2) {
+            values.put(placeholders[i].toLowerCase(Locale.ROOT), placeholders[i + 1]);
+        }
+        return color(getConfig().getString("messages.prefix", "&6&l[跨年礼包] &r"))
+                + color("&a新年快乐！！！&7 恭喜 &e" + values.getOrDefault("%player%", "玩家")
+                + "&7 领取了跨年礼包：&b重锤 x" + values.getOrDefault("%mace%", "1")
+                + " &7+ &b鞘翅 x" + values.getOrDefault("%elytra%", "1")
+                + " &7+ &b钻石 x" + values.getOrDefault("%diamond%", "50")
+                + " &7+ &e金币 x" + values.getOrDefault("%coins%", "999"));
     }
 
     private static String color(String text) {

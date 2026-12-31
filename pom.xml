@@ -6,7 +6,7 @@
 
     <groupId>io.github.tabbit</groupId>
     <artifactId>newyear-gift</artifactId>
-    <version>1.0.0</version>
+    <version>1.0.1</version>
     <packaging>jar</packaging>
     <name>NewYearGift</name>
     <description>Paper 1.21.11 跨年礼包插件：/跨年礼包 领取重锤、鞘翅、钻石与 Vault 金币</description>
